@@ -15,8 +15,9 @@ from telegram import Update
 from telegram.ext import Application, CommandHandler, ContextTypes, MessageHandler, filters
 
 from vytraty.categories import KEYWORDS, OTHER, categorize, clean_category, normalize
+from vytraty.chart import render_chart
 from vytraty.parser import format_amount, parse_expense
-from vytraty.reports import build_report, format_list
+from vytraty.reports import build_report, format_list, period_bounds
 from vytraty.storage import Storage
 
 logging.basicConfig(format="%(asctime)s %(levelname)s %(name)s: %(message)s", level=logging.INFO)
@@ -40,6 +41,7 @@ HELP = """Привіт! Я рахую твої витрати.
 /today — звіт за сьогодні
 /week — звіт за тиждень
 /month — звіт за місяць
+/chart — графік за місяць (можна /chart тиждень або /chart сьогодні)
 /last — останні записи (можна /last 20)
 /undo — видалити останній запис
 /cat Назва — змінити категорію останнього запису
@@ -92,6 +94,27 @@ def report_command(period: str):
         text = build_report(storage(context), update.effective_user.id, period, datetime.now(TZ))
         await update.effective_message.reply_text(text)
     return handler
+
+
+CHART_PERIODS = {"сьогодні": "today", "today": "today", "день": "today",
+                 "тиждень": "week", "week": "week", "місяць": "month", "month": "month"}
+
+
+async def chart(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not allowed(update):
+        return
+    word = context.args[0].lower() if context.args else "місяць"
+    period = CHART_PERIODS.get(word)
+    if period is None:
+        await update.effective_message.reply_text("Напиши /chart, /chart тиждень або /chart сьогодні")
+        return
+    now = datetime.now(TZ)
+    items = storage(context).between(update.effective_user.id, *period_bounds(period, now))
+    picture = render_chart(period, now, items)
+    if picture is None:
+        await update.effective_message.reply_text("За цей період витрат поки немає, малювати нічого.")
+        return
+    await update.effective_message.reply_photo(picture)
 
 
 async def last(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -156,6 +179,7 @@ def main() -> None:
         "today": report_command("today"),
         "week": report_command("week"),
         "month": report_command("month"),
+        "chart": chart,
         "last": last,
         "undo": undo,
         "cat": set_category,
